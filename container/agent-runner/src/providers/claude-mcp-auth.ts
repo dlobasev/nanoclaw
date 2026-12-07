@@ -1,5 +1,11 @@
 /**
- * In-chat OAuth sign-in for the remote MCP servers configured in this group.
+ * In-chat OAuth sign-in and reconnect for the remote MCP servers configured in
+ * this group.
+ *
+ * Reconnect: when a remote server's connection breaks during startup, Claude
+ * Code can leave it `failed`, or `connected` with no tools (the tool list never
+ * arrived), for the rest of the container's life. Headless, the agent cannot
+ * run `/mcp`, so `reconnect` puts `reconnectMcpServer` behind a tool.
  *
  * Claude Code owns MCP OAuth for `type: 'http'` servers: it registers the
  * client (CIMD or DCR), keeps the tokens in its credential store (the group's
@@ -104,6 +110,18 @@ function describeStatus(status: McpServerStatus | undefined): string {
   ]
     .filter(Boolean)
     .join(', ');
+}
+
+/** Connected and reporting at least one tool: the state a reconnect aims for. */
+function hasTools(status: McpServerStatus | undefined): boolean {
+  return status?.status === 'connected' && (status.tools?.length ?? 0) > 0;
+}
+
+/** What the agent should do after a reconnect left the server in `status`. */
+function afterReconnect(server: string, status: McpServerStatus | undefined): string {
+  if (hasTools(status)) return `Load the ${server} tools you need with tool search and continue.`;
+  if (status?.status === 'needs-auth') return `${server} needs its account sign-in: use start_sign_in.`;
+  return `${server} still has no tools. Call reconnect once more; if that fails too, tell the user the service is unavailable right now.`;
 }
 
 /** A redirect address worth submitting: the provider put the code and the state on it. */
@@ -213,6 +231,26 @@ export function createMcpAuthServer(servers: readonly string[], control: () => M
           } catch (error) {
             log(`finish_sign_in ${server}: ${errorMessage(error)}`);
             return fail(errorMessage(error));
+          }
+        },
+      ),
+      tool(
+        'reconnect',
+        'Reconnect a remote MCP server whose tools are missing (status failed, or connected with no tools). Opens new connections and fetches its tool list again.',
+        { server: serverArg },
+        async ({ server }) => {
+          if (!servers.includes(server)) return unknownServer(server);
+          try {
+            const before = await statusOf(server);
+            await control().reconnectMcpServer(server);
+            const after = await statusOf(server);
+            log(`reconnect ${server}: ${describeStatus(before)} -> ${describeStatus(after)}`);
+            return ok(
+              `Reconnected ${server}. Before: ${describeStatus(before)}. Now: ${describeStatus(after)}. ${afterReconnect(server, after)}`,
+            );
+          } catch (error) {
+            log(`reconnect ${server}: ${errorMessage(error)}`);
+            return fail(`Reconnecting ${server} failed: ${errorMessage(error)}`);
           }
         },
       ),

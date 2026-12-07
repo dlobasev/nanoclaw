@@ -1,4 +1,12 @@
-## Signing in to remote MCP servers (`mcp_auth`)
+## Remote MCP servers: reconnect and sign-in (`mcp_auth`)
+
+### Missing tools
+
+A remote server can come up without its tools when its connection breaks during startup. Signs: tool search finds none of its tools, or `mcp__mcp_auth__status` shows it `failed` or `connected` with 0 tools.
+
+Before telling the user such a service is unavailable, call `mcp__mcp_auth__reconnect({ server })`, then search for its tools again. Reconnecting is not a workaround: it is the same server and the same access. If it still has no tools, call reconnect once more. Only then tell the user the service is unavailable right now. A server shown as `needs-auth` needs the sign-in below, not a reconnect.
+
+### Sign-in
 
 Some remote (URL) MCP servers in your configuration have their own account sign-in (OAuth). One needs it when:
 

@@ -21,6 +21,7 @@ class FakeControl implements McpOAuthControl {
   statuses: McpServerStatus[][] = [[{ name: 'docs', status: 'needs-auth' }]];
   authenticateResult: { authUrl?: string } = { authUrl: AUTH_URL };
   submitError?: Error;
+  reconnectError?: Error;
 
   async mcpServerStatus(): Promise<McpServerStatus[]> {
     this.calls.push('status');
@@ -41,6 +42,7 @@ class FakeControl implements McpOAuthControl {
   }
   async reconnectMcpServer(serverName: string) {
     this.calls.push(`reconnect ${serverName}`);
+    if (this.reconnectError) throw this.reconnectError;
   }
 }
 
@@ -194,6 +196,65 @@ describe('mcp_auth tools', () => {
 
     expect(result.isError).toBe(true);
     expect(result.text).toBe('Callback URL not accepted: OAuth state mismatch');
+  });
+
+  it('reconnect brings back the tools of a server that connected without them', async () => {
+    const control = new FakeControl();
+    control.statuses = [
+      [{ name: 'docs', status: 'connected', tools: [] }],
+      [{ name: 'docs', status: 'connected', tools: [{ name: 'search' }, { name: 'read' }] }],
+    ];
+    const client = await connect(control);
+
+    const result = await call(client, 'reconnect', { server: 'docs' });
+
+    expect(result.isError).toBe(false);
+    expect(result.text).toContain('Before: connected, 0 tools. Now: connected, 2 tools.');
+    expect(result.text).toContain('Load the docs tools you need with tool search');
+    expect(control.calls).toEqual(['status', 'reconnect docs', 'status']);
+  });
+
+  it('reconnect says to try once more when the tools are still missing', async () => {
+    const control = new FakeControl();
+    control.statuses = [[{ name: 'docs', status: 'failed', error: 'timed out' }]];
+    const client = await connect(control);
+
+    const result = await call(client, 'reconnect', { server: 'docs' });
+
+    expect(result.isError).toBe(false);
+    expect(result.text).toContain('Now: failed, error: timed out.');
+    expect(result.text).toContain('Call reconnect once more');
+  });
+
+  it('reconnect points a server that needs its account to the sign-in', async () => {
+    const control = new FakeControl();
+    control.statuses = [[{ name: 'docs', status: 'needs-auth' }]];
+    const client = await connect(control);
+
+    const result = await call(client, 'reconnect', { server: 'docs' });
+
+    expect(result.text).toContain('needs its account sign-in: use start_sign_in');
+  });
+
+  it('reconnect refuses a server that is not a remote server of the group', async () => {
+    const control = new FakeControl();
+    const client = await connect(control);
+
+    const result = await call(client, 'reconnect', { server: 'nanoclaw' });
+
+    expect(result.isError).toBe(true);
+    expect(control.calls).toEqual([]);
+  });
+
+  it('reconnect passes the SDK failure through as an error', async () => {
+    const control = new FakeControl();
+    control.reconnectError = new Error('Server not found: docs');
+    const client = await connect(control);
+
+    const result = await call(client, 'reconnect', { server: 'docs' });
+
+    expect(result.isError).toBe(true);
+    expect(result.text).toBe('Reconnecting docs failed: Server not found: docs');
   });
 
   it('sign_out clears the stored sign-in', async () => {
