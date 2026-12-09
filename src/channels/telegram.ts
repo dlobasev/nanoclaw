@@ -510,9 +510,9 @@ async function sendTelegramPhoto(
   });
   const json = (await res.json()) as { ok: boolean; result?: { message_id: number }; description?: string };
   if (!json.ok) throw new Error(`Telegram sendPhoto failed: ${json.description ?? 'unknown'}`);
-  // Composite "<chatId>:<message_id>" id — must match the SDK's postMessage form
-  // and extractReplyContext's inbound shape, or owning-agent reply/reaction
-  // lookup misses every photo we send and the reply routes to the wrong agent.
+  // Composite "<chatId>:<message_id>" id — must match the SDK's postMessage form,
+  // which its editMessage/addReaction parse back, or later edits and reactions
+  // miss every photo we send.
   return { id: `${chatId}:${json.result!.message_id}`, threadId };
 }
 
