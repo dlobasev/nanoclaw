@@ -29,7 +29,6 @@ import {
   getMessagingGroupWithAgentCount,
 } from './db/messaging-groups.js';
 import { findSessionForAgent } from './db/sessions.js';
-import { findOwningAgent } from './db/outbound-message-index.js';
 import { backfillSession, fanInboundMessage } from './modules/cross-session-context/index.js';
 import { gatherWakeContext, takeWriteTurn } from './wake-context.js';
 import { startTypingRefresh, stopTypingRefresh } from './modules/typing/index.js';
@@ -305,51 +304,12 @@ function dispatchSessionCreated(event: SessionCreatedEvent): void {
   }
 }
 
-function safeParseContent(raw: string): {
-  text?: string;
-  sender?: string;
-  senderId?: string;
-  type?: string;
-  messageId?: string;
-  replyTo?: { text?: string; sender?: string; messageId?: string };
-} {
+function safeParseContent(raw: string): { text?: string; sender?: string; senderId?: string } {
   try {
     return JSON.parse(raw);
   } catch {
     return { text: raw };
   }
-}
-
-/**
- * Find the agent that originally sent the message this event is responding to.
- *
- * Two event shapes carry an outbound-message reference:
- *   - reactions: `content.type='reaction'` with `content.messageId` set to the
- *     platform id of the reacted-to message
- *   - replies:   `content.replyTo.messageId` set to the platform id of the
- *     replied-to message
- *
- * When the referenced message is in `outbound_message_index` (i.e. one of our
- * agents sent it), this function returns that agent's id. The router uses it
- * to route the inbound directly to the owning agent, bypassing the wiring's
- * engage_pattern — without this, a reaction on krasivo's draft would route to
- * whichever agent's pattern happens to match the synthetic reaction text.
- */
-async function resolveOwningAgentFromEvent(
-  event: InboundEvent,
-  parsed: ReturnType<typeof safeParseContent>,
-): Promise<string | null> {
-  // Reaction event: messageId at the top level of content.
-  if (parsed.type === 'reaction' && parsed.messageId) {
-    const owner = await findOwningAgent(event.channelType, event.platformId, String(parsed.messageId));
-    if (owner) return owner.agentGroupId;
-  }
-  // Reply event: replyTo.messageId nested in content.
-  if (parsed.replyTo?.messageId) {
-    const owner = await findOwningAgent(event.channelType, event.platformId, String(parsed.replyTo.messageId));
-    if (owner) return owner.agentGroupId;
-  }
-  return null;
 }
 
 /**
@@ -503,15 +463,6 @@ export async function routeInbound(event: InboundEvent): Promise<void> {
   const parsed = safeParseContent(event.message.content);
   const messageText = parsed.text ?? '';
 
-  // 3b. Owning-agent lookup. If this event is a reaction or a reply targeting
-  //     a message a prior agent sent, route it straight to that agent and skip
-  //     every other wired agent for this event — including their `accumulate`
-  //     hooks, since the user clearly addressed one specific agent. Falls back
-  //     to normal pattern fan-out when no owner is found (older outbound,
-  //     fresh chats, or non-agent reference).
-  const owningAgentId = await resolveOwningAgentFromEvent(event, parsed);
-  const ownerIsWired = owningAgentId && agents.some((a) => a.agent_group_id === owningAgentId);
-
   // Per-wiring thread policy inputs, resolved once per event. Each wiring's
   // threads override (NULL = inherit) resolves against the channel's declared
   // defaults, hard-bounded by the live adapter's raw capability. Undeclared
@@ -525,8 +476,6 @@ export async function routeInbound(event: InboundEvent): Promise<void> {
   let subscribed = false;
 
   for (const agent of agents) {
-    if (ownerIsWired && agent.agent_group_id !== owningAgentId) continue;
-
     const agentGroup = await getAgentGroup(agent.agent_group_id);
     if (!agentGroup) continue;
 
@@ -545,11 +494,7 @@ export async function routeInbound(event: InboundEvent): Promise<void> {
     );
     const effectiveThreadId = threadsEnabled ? event.threadId : null;
 
-    // Owning-agent short-circuit: a reaction/reply addressed to this agent's
-    // prior message engages it directly, bypassing pattern evaluation. Falls
-    // through to normal engage for every other case.
-    const ownerEngage = ownerIsWired && agent.agent_group_id === owningAgentId;
-    const engages = ownerEngage || (await evaluateEngage(agent, messageText, isMention, mg, effectiveThreadId));
+    const engages = await evaluateEngage(agent, messageText, isMention, mg, effectiveThreadId);
 
     const accessOk = engages && (!accessGate || (await accessGate(event, userId, mg, agent.agent_group_id)).allowed);
     const scopeOk = engages && (!senderScopeGate || (await senderScopeGate(event, userId, mg, agent)).allowed);

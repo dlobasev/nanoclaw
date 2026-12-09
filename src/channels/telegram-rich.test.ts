@@ -362,8 +362,8 @@ describe('sendTelegramRichMessage', () => {
       chat_id: '12345',
       rich_message: { markdown: '# hello\n\n$$x^2$$' },
     });
-    // Composite "<chatId>:<message_id>" id, matching the SDK and the inbound
-    // reply shape so owning-agent reply lookup matches (not bare '4242').
+    // Composite "<chatId>:<message_id>" id, matching the SDK's postMessage
+    // form so later edits and reactions find the message (not bare '4242').
     expect(r).toEqual({ id: '12345:4242', threadId: '12345' });
   });
 
@@ -388,7 +388,7 @@ describe('sendTelegramRichMessage', () => {
     expect(body.chat_id).toBe('6037840640');
     expect(body.message_thread_id).toBeUndefined();
     // Returned id uses the decoded chatId, not the "telegram:"-prefixed thread
-    // id, so it matches outbound_message_index and inbound replies exactly.
+    // id, so it matches the SDK's composite message id exactly.
     expect(r.id).toBe('6037840640:4242');
   });
 

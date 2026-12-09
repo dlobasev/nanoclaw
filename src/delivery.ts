@@ -25,7 +25,6 @@ import {
   getMessagingGroupByPlatform,
   getMessagingGroupForOwnDestination,
 } from './db/messaging-groups.js';
-import { recordOutboundMessage } from './db/outbound-message-index.js';
 import { clearDeliveryAttempt, recordDeliveryAttempt } from './db/coordination.js';
 import { runGuarded, type DeliveryGuardSpec, type GuardedDeliveryHandler } from './delivery-guard.js';
 import { isUnguarded, type Unguarded } from './guard/index.js';
@@ -413,19 +412,6 @@ async function completeDelivery(
     mailbox.markDelivered(msg.id, platformMsgId ?? null),
   );
   await clearAttemptRow(msg.id);
-  // Central index for router-side owning-agent lookup on reactions and
-  // replies. Only meaningful for real channel sends — system actions and
-  // agent-to-agent traffic have no platform message to react/reply to.
-  // Here rather than at the call site so a delivery that settles after its
-  // deadline (parkOverdueDelivery) is indexed too. The message is already
-  // delivered and marked, so an index failure must not fail the delivery.
-  if (platformMsgId && msg.channelType && msg.platformId && msg.kind !== 'system' && msg.channelType !== 'agent') {
-    try {
-      await recordOutboundMessage(msg.channelType, msg.platformId, platformMsgId, session.agent_group_id, session.id);
-    } catch (err) {
-      log.warn('Outbound message index write failed', { messageId: msg.id, sessionId: session.id, err });
-    }
-  }
   if (msg.kind !== 'system' && msg.channelType !== 'agent') {
     pauseTypingRefreshAfterDelivery(session.id);
     if (msg.kind !== 'task_log') {

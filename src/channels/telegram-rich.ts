@@ -113,11 +113,9 @@ export async function sendTelegramRichMessage(token: string, threadId: string, m
     throw new Error(`Telegram sendRichMessage failed: ${json.description ?? 'unknown'}`);
   }
   // Return the composite "<chatId>:<message_id>" id, not the bare numeric one.
-  // The SDK's own postMessage uses this form, outbound_message_index stores it,
-  // and extractReplyContext (telegram.ts) rebuilds inbound replies into the same
-  // shape. A bare id here makes owning-agent reply/reaction lookup miss for every
-  // rich-delivered message, so the reply falls back to engage_pattern routing and
-  // lands on the wrong agent.
+  // The SDK's own postMessage uses this form, and its editMessage/addReaction
+  // parse it back, so a bare id here breaks later edits and reactions on every
+  // rich-delivered message.
   return { id: `${chatId}:${json.result!.message_id}`, threadId };
 }
 

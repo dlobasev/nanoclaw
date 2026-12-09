@@ -56,13 +56,6 @@ interface ConnectionAwareAdapter extends Adapter {
 export interface ReplyContext {
   text: string;
   sender: string;
-  /**
-   * Platform-assigned id of the message being replied to. When present, the
-   * host router uses it to find the originating agent in
-   * `outbound_message_index` and route the reply directly there, bypassing
-   * pattern matching. Optional because not every platform supplies it.
-   */
-  messageId?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -509,17 +502,6 @@ function resolveSelectedOption(
     if (render.options[idx]) return render.options[idx].value;
   }
   return candidate;
-}
-
-/**
- * Strip the `:<agent_group_id>` suffix that `router.messageIdForAgent`
- * appends to inbound message ids for cross-session uniqueness. Adapters only
- * understand the platform's own composite format (e.g. Telegram's
- * `<chatId>:<msgId>`), so reaction/edit ops must pass the stripped form or
- * the adapter's parser falls back to `parseInt` and targets the wrong id.
- */
-function stripAgentSuffix(messageId: string): string {
-  return messageId.replace(/:ag-[a-z0-9-]+$/i, '');
 }
 
 interface TerminalApprovalCard {
@@ -1254,9 +1236,9 @@ export function createChatSdkBridge(config: ChatSdkBridgeConfig): ChannelAdapter
         ) {
           // A host row must not disable escaping by supplying fromAgent.
           const { title, question, resolution } = terminalCard as TerminalApprovalCard;
-          await redrawResolved(tid, stripAgentSuffix(content.messageId as string), { title, question, resolution });
+          await redrawResolved(tid, content.messageId as string, { title, question, resolution });
         } else {
-          await adapter.editMessage(tid, stripAgentSuffix(content.messageId as string), {
+          await adapter.editMessage(tid, content.messageId as string, {
             markdown: transformText((content.text as string) || (content.markdown as string) || ''),
           });
         }
@@ -1264,7 +1246,7 @@ export function createChatSdkBridge(config: ChatSdkBridgeConfig): ChannelAdapter
       }
 
       if (content.operation === 'reaction' && content.messageId && content.emoji) {
-        await adapter.addReaction(tid, stripAgentSuffix(content.messageId as string), content.emoji as string);
+        await adapter.addReaction(tid, content.messageId as string, content.emoji as string);
         return;
       }
 

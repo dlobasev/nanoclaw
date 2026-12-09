@@ -20,7 +20,6 @@ import { moduleApprovalsPendingApprovals } from './module-approvals-pending-appr
 import { moduleApprovalsTitleOptions } from './module-approvals-title-options.js';
 import { migration018 } from './018-approvals-approver-user-id.js';
 import { migration019 } from './019-wiring-threads.js';
-import { moduleOutboundMessageIndex } from './module-outbound-message-index.js';
 import { migration020 } from './020-container-config-timezone.js';
 import { migration021 } from './021-approval-question.js';
 import { migration022 } from './022-messaging-group-detached.js';
@@ -95,7 +94,6 @@ export const migrations: Migration[] = [
   migration023,
   migration024,
   migration025,
-  moduleOutboundMessageIndex,
   migration026,
 ];
 
