@@ -55,6 +55,40 @@ export function keepCommandsAsMessages(adapter: ReturnType<typeof createTelegram
   if (typeof a.handleSlashCommandUpdate === 'function') a.handleSlashCommandUpdate = () => false;
 }
 
+type TelegramAttachment = { type: string; fetchMetadata?: { fileId?: string } };
+
+/**
+ * Type a recorded voice note 'voice', as WhatsApp and iMessage do. The adapter
+ * types it 'audio', like a music file. An adapter without extractAttachments
+ * is left as it is.
+ */
+export function markVoiceNotes(adapter: ReturnType<typeof createTelegramAdapter>): void {
+  const a = adapter as unknown as {
+    extractAttachments?: (raw: { voice?: { file_id?: string } }) => TelegramAttachment[];
+  };
+  if (typeof a.extractAttachments !== 'function') return;
+  const extract = a.extractAttachments.bind(adapter);
+  a.extractAttachments = (raw) => {
+    const voiceId = raw?.voice?.file_id;
+    return extract(raw).map((att) =>
+      voiceId && att.fetchMetadata?.fileId === voiceId ? { ...att, type: 'voice' } : att,
+    );
+  };
+}
+
+const isVoice = (att: unknown): boolean => (att as { type?: unknown } | null)?.type === 'voice';
+
+/** The bridge forwards an attachment's type and drops other fields, so flag voice notes on the way to the host. */
+export function flagVoiceNotes(onInbound: ChannelSetup['onInbound']): ChannelSetup['onInbound'] {
+  return (platformId, threadId, message) => {
+    const content = message.content as { attachments?: unknown } | null;
+    const attachments = content?.attachments;
+    if (!Array.isArray(attachments) || !attachments.some(isVoice)) return onInbound(platformId, threadId, message);
+    const flagged = attachments.map((att) => (isVoice(att) ? { ...att, isVoiceNote: true } : att));
+    return onInbound(platformId, threadId, { ...message, content: { ...content, attachments: flagged } });
+  };
+}
+
 const TELEGRAM_MESSAGE_LIMIT = 4096;
 
 /**
@@ -476,9 +510,9 @@ async function sendTelegramPhoto(
   });
   const json = (await res.json()) as { ok: boolean; result?: { message_id: number }; description?: string };
   if (!json.ok) throw new Error(`Telegram sendPhoto failed: ${json.description ?? 'unknown'}`);
-  // Composite "<chatId>:<message_id>" id — must match the SDK's postMessage form
-  // and extractReplyContext's inbound shape, or owning-agent reply/reaction
-  // lookup misses every photo we send and the reply routes to the wrong agent.
+  // Composite "<chatId>:<message_id>" id — must match the SDK's postMessage form,
+  // which its editMessage/addReaction parse back, or later edits and reactions
+  // miss every photo we send.
   return { id: `${chatId}:${json.result!.message_id}`, threadId };
 }
 
@@ -513,6 +547,7 @@ export function createTelegramBridge(options: TelegramBridgeOptions = {}): Chann
     },
   });
   keepCommandsAsMessages(telegramAdapter);
+  markVoiceNotes(telegramAdapter);
   refuseCutCards(telegramAdapter);
 
   // Bot API 10.1 outbound the chat adapter does not implement: single-image
@@ -581,7 +616,12 @@ export function createTelegramBridge(options: TelegramBridgeOptions = {}): Chann
     async setup(hostConfig: ChannelSetup) {
       const intercepted: ChannelSetup = {
         ...hostConfig,
-        onInbound: createTelegramInboundInterceptor(botUsernamePromise, hostConfig.onInbound, token, instanceKey),
+        onInbound: createTelegramInboundInterceptor(
+          botUsernamePromise,
+          flagVoiceNotes(hostConfig.onInbound),
+          token,
+          instanceKey,
+        ),
       };
       return withRetry(() => bridge.setup(intercepted), 'bridge.setup');
     },
