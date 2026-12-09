@@ -168,6 +168,8 @@ export interface ChannelDeliveryAdapter {
     /** Delivering adapter instance (defaults to channelType downstream).
      *  Host-internal only — containers never see instance. */
     instance?: string,
+    /** Session and outbound row id, unique host-wide and the same on every retry: lets a split reply resume. */
+    deliveryId?: string,
   ): Promise<string | undefined>;
   setTyping?(
     channelType: string,
@@ -437,6 +439,7 @@ async function completeDelivery(
           platform_id: msg.platformId,
           channel_type: msg.channelType,
           content: msg.content,
+          platform_message_id: platformMsgId,
         },
         session,
         agentGroup,
@@ -729,6 +732,8 @@ async function deliverMessage(
     content.type === 'ask_question'
       ? JSON.stringify({ ...content, fromAgent: true })
       : withPlatformMessageId(content, msg.content, session.agent_group_id);
+  // A row id is unique only within its session's mailbox; the session id makes it unique host-wide.
+  const deliveryId = `${session.id}:${msg.id}`;
   const platformMsgId = await deliveryAdapter.deliver(
     msg.channelType,
     msg.platformId,
@@ -737,6 +742,7 @@ async function deliverMessage(
     deliveredContent,
     files,
     deliverInstance,
+    deliveryId,
   );
   log.info('Message delivered', {
     id: msg.id,
