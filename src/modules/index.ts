@@ -25,3 +25,7 @@ import './permissions/index.js';
 import './agent-to-agent/index.js';
 import './self-mod/index.js';
 import './community-portal/index.js';
+
+// Install-specific. Must stay last: it covers every channel registered by
+// src/channels/index.ts, which src/index.ts imports before this barrel.
+import './stranger-dm-gate/index.js';
