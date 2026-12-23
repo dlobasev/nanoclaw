@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 
-import { deriveAttachmentName, extForMime } from './attachment-naming.js';
+import { deriveAttachmentName, extForMime, uniqueAttachmentName } from './attachment-naming.js';
 
 describe('extForMime', () => {
   it('returns empty for undefined / non-string / empty', () => {
@@ -67,5 +67,19 @@ describe('deriveAttachmentName', () => {
   it('does not crash on non-string mimeType (defensive against buggy bridges)', () => {
     expect(() => deriveAttachmentName({ mimeType: { foo: 'bar' } })).not.toThrow();
     expect(deriveAttachmentName({ mimeType: { foo: 'bar' } })).toMatch(/^attachment-\d+$/);
+  });
+});
+
+describe('uniqueAttachmentName', () => {
+  it('keeps a free name and numbers repeats before the extension', () => {
+    const used = new Set<string>();
+    const names = ['a.jpg', 'a.jpg', 'A.jpg', 'a', 'a'].map((name) => uniqueAttachmentName(name, used));
+    expect(names).toEqual(['a.jpg', 'a-2.jpg', 'A-3.jpg', 'a', 'a-2']);
+  });
+
+  it('skips a suffixed name that another attachment already has', () => {
+    const used = new Set<string>();
+    const names = ['a-2.jpg', 'a.jpg', 'a.jpg'].map((name) => uniqueAttachmentName(name, used));
+    expect(names).toEqual(['a-2.jpg', 'a.jpg', 'a-3.jpg']);
   });
 });

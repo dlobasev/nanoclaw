@@ -13,6 +13,7 @@
  * traversal payload — only an attacker-controlled `att.name` can, and that
  * goes through the safety guard unchanged.
  */
+import path from 'path';
 
 // Map common MIME types to canonical file extensions. Without an extension,
 // agents (and humans) can't tell what kind of file landed in the inbox, and
@@ -66,4 +67,18 @@ export function deriveAttachmentName(att: Record<string, unknown>): string {
   }
   const ts = Date.now();
   return ext ? `attachment-${ts}.${ext}` : `attachment-${ts}`;
+}
+
+/**
+ * Return `name`, or `name` with a numeric suffix if this message already used
+ * it, and record the result in `used`. Album photos get derived names within
+ * one millisecond, and senders can attach several files called `image.png`.
+ * Compared case-insensitively, as macOS filesystems do.
+ */
+export function uniqueAttachmentName(name: string, used: Set<string>): string {
+  const { name: stem, ext } = path.parse(name);
+  let candidate = name;
+  for (let n = 2; used.has(candidate.toLowerCase()); n++) candidate = `${stem}-${n}${ext}`;
+  used.add(candidate.toLowerCase());
+  return candidate;
 }

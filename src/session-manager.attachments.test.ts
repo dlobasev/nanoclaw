@@ -20,6 +20,7 @@
  */
 import fs from 'fs';
 import path from 'path';
+import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('./config.js', async () => {
@@ -29,6 +30,7 @@ vi.mock('./config.js', async () => {
 
 import { initTestDb, closeDb, runMigrations, createAgentGroup } from './db/index.js';
 import { createSession } from './db/sessions.js';
+import { inboundDbPath } from './mailbox/sqlite/paths.js';
 import { initSessionFolder, sessionDir, writeSessionMessage } from './session-manager.js';
 import type { Session } from './types.js';
 
@@ -140,6 +142,46 @@ describe('extractAttachmentFiles — inbox dir swapped after the checks', () => 
     const inbox = path.join(sessionDir(AG, SESS), 'inbox', 'plain');
     expect(fs.readFileSync(path.join(inbox, 'a.txt'), 'utf-8')).toBe('bytes-a.txt');
     expect(fs.readFileSync(path.join(inbox, 'b.txt'), 'utf-8')).toBe('bytes-b.txt');
+  });
+});
+
+describe('extractAttachmentFiles — attachments of one message that share a name', () => {
+  /** Save one message and return the file contents its stored attachments point at, in order. */
+  async function savedContents(id: string, attachments: Array<Record<string, unknown>>): Promise<string[]> {
+    await writeSessionMessage(AG, SESS, {
+      ...attachmentMessage(id, []),
+      content: JSON.stringify({ text: 'album', attachments }),
+    });
+    const db = new Database(inboundDbPath(AG, SESS), { readonly: true });
+    const row = db.prepare('SELECT content FROM messages_in WHERE id = ?').get(id) as { content: string };
+    db.close();
+    const stored = (JSON.parse(row.content) as { attachments: Array<{ localPath: string; data?: string }> })
+      .attachments;
+    expect(stored.every((att) => att.data === undefined)).toBe(true);
+    return stored.map((att) => fs.readFileSync(path.join(sessionDir(AG, SESS), att.localPath), 'utf-8'));
+  }
+
+  const encode = (text: string): string => Buffer.from(text).toString('base64');
+
+  it('saves every photo of an album that arrives without names in one millisecond', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(1797975267527);
+    const photos = Array.from({ length: 10 }, (_, i) => `photo-${i}`);
+
+    const saved = await savedContents(
+      'album',
+      photos.map((photo) => ({ type: 'image', data: encode(photo) })),
+    );
+
+    expect(saved).toEqual(photos);
+  });
+
+  it('saves files the sender gave the same name', async () => {
+    const saved = await savedContents('same-name', [
+      { name: 'image.png', data: encode('first') },
+      { name: 'image.png', data: encode('second') },
+    ]);
+
+    expect(saved).toEqual(['first', 'second']);
   });
 });
 

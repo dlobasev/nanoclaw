@@ -7,7 +7,7 @@ import fs from 'fs';
 import path from 'path';
 
 import { AnchoredDir } from './anchored-dir.js';
-import { deriveAttachmentName } from './attachment-naming.js';
+import { deriveAttachmentName, uniqueAttachmentName } from './attachment-naming.js';
 import { inboxFolderName, isSafeAttachmentName } from './attachment-safety.js';
 import type { OutboundFile } from './channels/adapter.js';
 import { DATA_DIR } from './config.js';
@@ -379,13 +379,14 @@ function extractAttachmentFiles(
   // message whose attachments have no inline `data` never creates an inbox dir.
   let inbox: AnchoredDir | null | undefined;
 
+  const usedNames = new Set<string>();
   let changed = false;
   try {
     for (const att of attachments) {
       if (typeof att.data !== 'string') continue;
 
       const rawName = deriveAttachmentName(att);
-      const filename = isSafeAttachmentName(rawName) ? rawName : `attachment-${Date.now()}`;
+      let filename = isSafeAttachmentName(rawName) ? rawName : `attachment-${Date.now()}`;
       if (filename !== rawName) {
         log.warn('Refused unsafe attachment filename, would escape inbox', {
           messageId,
@@ -393,6 +394,7 @@ function extractAttachmentFiles(
           replacement: filename,
         });
       }
+      filename = uniqueAttachmentName(filename, usedNames);
 
       if (inbox === undefined) {
         try {
